@@ -209,6 +209,7 @@ class LSTMTrainer:
             "feature_cols": processed_data["feature_cols"],
             "lookback_window": preprocessor.lookback_window,
             "training_duration_seconds": elapsed_time,
+            "last_train_timestamp": str(processed_data["test_dates"].max()),
         }
         model.save_checkpoint(model_path, extra_metadata=extra_meta)
         preprocessor.save_scaler(scaler_path)
@@ -272,3 +273,133 @@ class LSTMTrainer:
         m["residual_mean"] = round(float(np.mean(residuals)), 4)
         m["residual_std"] = round(float(np.std(residuals)), 4)
         return m
+
+    # ------------------------------------------------------------------
+    # Incremental fine-tuning on new data
+    # ------------------------------------------------------------------
+
+    def fine_tune(
+        self,
+        symbol: str,
+        enriched_df: pd.DataFrame,
+    ) -> Dict[str, Any]:
+        """
+        Loads an existing checkpoint and fine-tunes on any rows that arrived
+        after the original training cutoff. Saves back over the same checkpoint.
+
+        Args:
+            symbol:      Ticker symbol matching the saved checkpoint name.
+            enriched_df: Full enriched DataFrame (all history + new rows).
+
+        Returns:
+            Dict with keys: model, preprocessor, new_rows, metrics, skipped.
+            'skipped' is True when no new data was found.
+        """
+        cfg_paths = self.config["paths"]
+        cfg_train = self.config["training"]
+
+        models_dir = Path(cfg_paths.get("models_dir", "models"))
+        model_path  = models_dir / f"{symbol.upper()}_lstm.pt"
+        scaler_path = models_dir / f"{symbol.upper()}_scaler.pkl"
+
+        if not model_path.exists() or not scaler_path.exists():
+            raise FileNotFoundError(
+                f"No saved model found for {symbol}. Run full training first.\n"
+                f"  Expected: {model_path}\n           {scaler_path}"
+            )
+
+        # ── Load existing artifacts ──────────────────────────────────────────
+        model, meta = StackedLSTM.load_checkpoint(model_path, self.device)
+        preprocessor = DataPreprocessor.load_scaler(scaler_path)
+
+        # Recover the last timestamp seen during original training
+        last_train_ts = meta.get("last_train_timestamp")
+        if last_train_ts is not None:
+            last_train_ts = pd.Timestamp(last_train_ts)
+            new_df = enriched_df[enriched_df.index > last_train_ts]
+        else:
+            # Fallback: use all data (same as a fresh train but with warm weights)
+            new_df = enriched_df
+            logger.warning(
+                f"[{symbol}] No 'last_train_timestamp' in checkpoint metadata. "
+                "Fine-tuning on the full dataset."
+            )
+
+        if len(new_df) <= preprocessor.lookback_window:
+            logger.info(
+                f"[{symbol}] Only {len(new_df)} new rows — not enough to form a sequence. Skipping."
+            )
+            return {"model": model, "preprocessor": preprocessor, "new_rows": len(new_df),
+                    "metrics": {}, "skipped": True}
+
+        logger.info(f"[{symbol}] Fine-tuning on {len(new_df)} new rows "
+                    f"({new_df.index.min()} → {new_df.index.max()}).")
+
+        # ── Build sequences from new data using the already-fitted scaler ────
+        feature_cols = preprocessor.feature_cols
+        available = [c for c in feature_cols if c in new_df.columns]
+        new_scaled = preprocessor.scaler.transform(new_df[available].values)
+        new_target = new_scaled[:, preprocessor.target_col_index]
+        X_new, y_new = preprocessor.create_sequences(new_scaled, new_target)
+
+        batch_size = cfg_train.get("batch_size", 64)
+        loader = DataLoader(
+            TimeSeriesDataset(X_new, y_new),
+            batch_size=min(batch_size, len(X_new)),
+            shuffle=False,
+        )
+
+        # ── Fine-tune with a conservative LR ────────────────────────────────
+        ft_epochs  = cfg_train.get("finetune_epochs", 10)
+        ft_lr      = cfg_train.get("finetune_lr", 1e-4)
+        ft_patience = cfg_train.get("finetune_patience", 4)
+
+        criterion  = nn.HuberLoss(delta=1.0)
+        optimizer  = torch.optim.Adam(model.parameters(), lr=ft_lr)
+        early_stop = EarlyStopping(patience=ft_patience)
+
+        model.train()
+        for epoch in range(1, ft_epochs + 1):
+            epoch_losses = []
+            for seqs, targets in loader:
+                seqs, targets = seqs.to(self.device), targets.to(self.device)
+                optimizer.zero_grad()
+                loss = criterion(model(seqs), targets)
+                loss.backward()
+                nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+                optimizer.step()
+                epoch_losses.append(loss.item())
+
+            avg_loss = float(np.mean(epoch_losses))
+            logger.info(f"  [FT {symbol}] Epoch {epoch:02d}/{ft_epochs} — Loss: {avg_loss:.6f}")
+
+            early_stop(avg_loss, model)
+            if early_stop.early_stop:
+                logger.info(f"  [FT {symbol}] Early stopping at epoch {epoch}.")
+                break
+
+        if early_stop.best_model_state:
+            model.load_state_dict(early_stop.best_model_state)
+
+        # ── Evaluate on the new slice ────────────────────────────────────────
+        metrics = self._evaluate_split(model, loader, y_new, preprocessor)
+        logger.info(f"[{symbol}] Fine-tune metrics on new data: {metrics}")
+
+        # ── Save back over the original checkpoint ───────────────────────────
+        meta.update({
+            "last_train_timestamp": str(enriched_df.index.max()),
+            "finetune_metrics": metrics,
+            "new_rows_added": len(new_df),
+        })
+        model.save_checkpoint(model_path, extra_metadata=meta)
+        preprocessor.save_scaler(scaler_path)
+
+        logger.info(f"[{symbol}] Fine-tuned checkpoint saved to {model_path}")
+        return {
+            "model": model,
+            "preprocessor": preprocessor,
+            "new_rows": len(new_df),
+            "metrics": metrics,
+            "skipped": False,
+        }
+

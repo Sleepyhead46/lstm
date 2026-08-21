@@ -69,6 +69,9 @@ training:
   lr_scheduler_patience: 4
   seed: 42
   device: "auto"  # "cuda", "cpu", or "auto"
+  finetune_epochs: 10    # epochs when fine-tuning on new data
+  finetune_lr: 0.0001    # conservative LR for fine-tuning
+  finetune_patience: 4   # early stopping patience during fine-tune
 
 forecast:
   default_horizon: 56  # 14 trading days × 4 hrs/day (NEPSE: Sun–Thu, 11:00–15:00)

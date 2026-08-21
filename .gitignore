@@ -1,5 +1,5 @@
 # =============================================================================
-# Python
+# Python & Bytecode
 # =============================================================================
 __pycache__/
 *.py[cod]
@@ -8,40 +8,98 @@ __pycache__/
 *.pyd
 .Python
 
-# Virtual environments
+# Distribution / packaging
+build/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+*.egg
+*.manifest
+*.spec
+
+# Virtual Environments
 .env
 .venv
 env/
 venv/
 ENV/
+env.bak/
+venv.bak/
 
-# Distribution / packaging
-build/
-dist/
-*.egg-info/
-*.egg
-.eggs/
-
-
-
-.vscode/
+# =============================================================================
+# IDEs & Text Editors
+# =============================================================================
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
 .idea/
+*.sublime-workspace
+*.sublime-project
 *.swp
 *.swo
 *~
 
 # =============================================================================
-# Logs & temp
+# Operating System Files
+# =============================================================================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+desktop.ini
+
+# =============================================================================
+# Jupyter / Notebooks
+# =============================================================================
+.ipynb_checkpoints/
+*-checkpoint.ipynb
+
+# =============================================================================
+# Streamlit & Web App Secrets
+# =============================================================================
+.streamlit/secrets.toml
+
+# =============================================================================
+# Logs & Temporary Files
 # =============================================================================
 *.log
 logs/
 tmp/
 temp/
+*.tmp
+*.bak
 
 # =============================================================================
-# Environment / secrets
+# Data & Model Artifacts
+# =============================================================================
+data/
+models/
+model/
+*.pt
+*.pth
+*.pkl
+outputs/
+
+# =============================================================================
+# Secrets & Environment Variables
 # =============================================================================
 .env
 .env.*
 secrets.yaml
 secrets.yml
+*.key
+*.pem
+

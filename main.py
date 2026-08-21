@@ -138,6 +138,51 @@ def run_pipeline(
     print("\nPipeline execution finished successfully.")
 
 
+def _build_enriched_df(symbol: str, config: dict) -> pd.DataFrame:
+    """Shared helper: load raw data and compute all technical indicators."""
+    data_dir = config["data"].get("raw_data_dir", "data/company-wise-hourly")
+    loader = NEPSEDataLoader(data_dir=data_dir)
+    raw_df = loader.load_clean_data(
+        symbol=symbol,
+        clean_zero_volume=config["data"].get("clean_zero_volume", True),
+        status_filter=config["data"].get("filter_status", None),
+    )
+    ind_cfg = config.get("indicators", {})
+    return TechnicalIndicators.add_all_indicators(
+        raw_df,
+        sma_periods=ind_cfg.get("sma_periods", [20, 50, 200]),
+        ema_periods=ind_cfg.get("ema_periods", [12, 26, 50]),
+        rsi_period=ind_cfg.get("rsi_period", 14),
+        macd_fast=ind_cfg.get("macd_fast", 12),
+        macd_slow=ind_cfg.get("macd_slow", 26),
+        macd_signal=ind_cfg.get("macd_signal", 9),
+        bb_period=ind_cfg.get("bb_period", 20),
+        bb_std=ind_cfg.get("bb_std", 2.0),
+        stoch_k=ind_cfg.get("stoch_k", 14),
+        stoch_d=ind_cfg.get("stoch_d", 3),
+        atr_period=ind_cfg.get("atr_period", 14),
+        volume_sma_period=ind_cfg.get("volume_sma_period", 20),
+        lags=ind_cfg.get("lags", [1, 2, 3, 5]),
+        rolling_windows=ind_cfg.get("rolling_windows", [5, 20]),
+    )
+
+
+def run_finetune(symbol: str, config_path: str = "config.yaml") -> None:
+    """Fine-tune an existing saved model on any new data rows."""
+    config = load_config(config_path)
+    logger.info(f"=== Fine-tune mode for {symbol.upper()} ===")
+    df_enriched = _build_enriched_df(symbol, config)
+    trainer = LSTMTrainer(config=config)
+    result = trainer.fine_tune(symbol=symbol, enriched_df=df_enriched)
+    if result["skipped"]:
+        print(f"[{symbol.upper()}] No new data — nothing to fine-tune.")
+    else:
+        print(f"\n[{symbol.upper()}] Fine-tuned on {result['new_rows']} new rows.")
+        print("  Metrics on new data:")
+        for k, v in result["metrics"].items():
+            print(f"    {k.upper():<16}: {v}")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Nepali Stock Market (NEPSE) Time Series Analysis & Forecasting"
@@ -149,10 +194,28 @@ def main():
     parser.add_argument("--horizon", type=int, default=56, help="Forecast horizon in trading hours (default: 56 = 14 trading days)")
     parser.add_argument("--epochs", type=int, default=25, help="Training epochs")
     parser.add_argument("--config", type=str, default="config.yaml", help="Path to config.yaml")
+    parser.add_argument("--finetune", action="store_true",
+                        help="Fine-tune the saved model for --symbol on any new data rows")
+    parser.add_argument("--finetune-all", action="store_true",
+                        help="Fine-tune all companies that have a saved model")
 
     args = parser.parse_args()
 
-    if args.all:
+    if getattr(args, "finetune_all", False):
+        from src.data_loader import NEPSEDataLoader as _Loader
+        config = load_config(args.config)
+        models_dir = Path(config["paths"].get("models_dir", "models"))
+        saved = sorted(models_dir.glob("*_lstm.pt"))
+        symbols = [p.stem.replace("_lstm", "") for p in saved]
+        logger.info(f"Fine-tuning {len(symbols)} saved models: {symbols}")
+        for sym in symbols:
+            try:
+                run_finetune(symbol=sym, config_path=args.config)
+            except Exception as exc:
+                logger.error(f"[{sym}] Fine-tune failed: {exc}")
+    elif args.finetune:
+        run_finetune(symbol=args.symbol, config_path=args.config)
+    elif args.all:
         from train_all import train_all
         train_all(
             symbols=None,
