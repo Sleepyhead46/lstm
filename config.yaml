@@ -1,0 +1,79 @@
+# Nepal Stock Market Time Series Forecasting Configuration
+
+data:
+  raw_data_dir: "data/company-wise-hourly"
+  default_symbol: "ADBL"
+  target_col: "close"
+  time_col: "timestamp"
+  date_col: "published_date"
+  clean_zero_volume: true
+  filter_status: null  # null to include all, or integer status filter
+
+indicators:
+  sma_periods: [20, 50, 200]
+  ema_periods: [12, 26, 50]
+  rsi_period: 14
+  macd_fast: 12
+  macd_slow: 26
+  macd_signal: 9
+  bb_period: 20
+  bb_std: 2.0
+  stoch_k: 14
+  stoch_d: 3
+  atr_period: 14
+  volume_sma_period: 20
+  lags: [1, 2, 3, 5]
+  rolling_windows: [5, 20]
+
+preprocessing:
+  train_ratio: 0.70
+  val_ratio: 0.15
+  test_ratio: 0.15
+  lookback_window: 40
+  scaler_type: "minmax"  # "minmax" or "standard"
+  feature_mode: "multivariate"  # "univariate" or "multivariate"
+  selected_features:
+    - "open"
+    - "high"
+    - "low"
+    - "close"
+    - "traded_quantity"
+    - "sma_20"
+    - "sma_50"
+    - "ema_12"
+    - "ema_26"
+    - "rsi_14"
+    - "macd"
+    - "macd_signal"
+    - "bb_upper"
+    - "bb_lower"
+    - "stoch_k"
+    - "atr_14"
+    - "obv"
+
+model:
+  type: "lstm"
+  hidden_dim: 64
+  num_layers: 2
+  dropout: 0.2
+  bidirectional: false
+  dense_units: [32]
+
+training:
+  epochs: 40
+  batch_size: 64
+  learning_rate: 0.001
+  weight_decay: 0.00001
+  patience: 8
+  lr_scheduler_factor: 0.5
+  lr_scheduler_patience: 4
+  seed: 42
+  device: "auto"  # "cuda", "cpu", or "auto"
+
+forecast:
+  default_horizon: 56  # 14 trading days × 4 hrs/day (NEPSE: Sun–Thu, 11:00–15:00)
+  confidence_level: 0.95
+
+paths:
+  models_dir: "models"
+  outputs_dir: "outputs"
